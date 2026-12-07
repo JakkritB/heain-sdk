@@ -326,3 +326,15 @@ A seal policy of heain-core may name custodians: `seal.policies["<app>/<name>"].
 - An app seals and opens as before (`App.Seal`, `App.OpenSealed`). The answer of `Seal` names the custodians; `OpenSealed` is refused 403 `custodians_short` until k holders have sent their shares for the grant.
 - `custody.Client.TakePart(ctx, grant, approve)` is a holder's part: it reads the holder's shares of the keys the grant covers from the node, decrypts them with the holder's key on its own machine, encrypts them again to that node (the key on the TLS connection) for that grant, sends them, and approves the grant when `approve` is set. A share sent for one grant opens nothing under another.
 - `heain-custodian` (cmd/heain-custodian) does the same from the command line: `heain-custodian -core https://node:8443 -server-name <node> -cert org-a.pem -key org-a.key -ca ca.pem -grant <action id>`.
+
+## heain-sdk 1.7: signed P5 receipts, amounts from params, declared action types (heain-core C29, 2026-12-07)
+
+- **Manifest:** `p5_actions` (C29-c), `alerts` (C26), `config_reads` (C31) and a capability's `purpose`, checked as heain-core checks them. Before 1.7 a manifest with any of them was refused by the SDK as unknown fields.
+  - `p5_actions[]`: `type`, `category`, `kind` (PROTECTIVE, OPERATION, PRICE_CHANGE, POLICY_CHANGE), `value_class` (A, B, C; not given = A), `reversible`, `amount_param`. A PROTECTIVE action must be class C.
+  - `Manifest.P5ActionFor(type)`, `P5Action.Class()`.
+- **`Proposal.Params`** (C29-b): the action's parameters as a JSON object, sent as they are. Core keeps them with `params_sha256` and, for a type with `amount_param`, reads the value from them (`Proposal.Value` is then not used).
+  - `PolicyResult` carries `value_class`, `params_sha256`, `value` and `reason` when core sets them.
+  - `Propose` sends the declared category when `Category` is empty and the type is in `p5_actions`.
+- **`App.PolicyReceipt(ctx, actionID, params, tenant)`** (C29-a): `POST /v1/app/policy/{id}/receipt` for an approved proposal of this instance, with the same params. Returns `Receipt`: the compact JWS (EdDSA, `typ: heain-receipt`, `kid: <tenant>:<n>`) in the form of steward-adapter-sdk, with `route` (AUTO, APPROVE, K_OF_N), `k`, `approved_by`, `valid_until`, `uses`. Each receipt counts as one use of the approval. A system outside the tree checks it with `GET /t/<tenant>/keys.json` on core's public listener.
+- **Tests:** `TestCoreDeclarations` (manifest) and `TestProposeParamsAndReceipt` (heain).
+- **SDK version:** `SDKVersion` is now 1.7.0 and `AgentVersion` 1.1.0 (heain-agent with the C29 routes). Manifests that require `>=1.0.0` still accept it.

@@ -2,6 +2,7 @@ package heain
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -32,13 +33,43 @@ type Proposal struct {
 	Value    float64        `json:"value,omitempty"`
 	ZoneID   string         `json:"zone_id,omitempty"`
 	Data     map[string]any `json:"data,omitempty"`
+	// Params (heain-core C29-b) are the parameters of the action, a JSON
+	// object sent as is: core keeps them and their params_sha256 (canonical
+	// JSON), and reads the value from params[amount_param] when the
+	// manifest's p5_actions declares one (Value is then not used).
+	Params json.RawMessage `json:"params,omitempty"`
 }
 
-// PolicyResult is a P5 action and its result.
+// PolicyResult is a P5 action and its result. The C29 fields are set by
+// heain-core when they apply.
 type PolicyResult struct {
-	ActionID string `json:"action_id"`
-	Type     string `json:"type,omitempty"`
-	Result   string `json:"result"`
+	ActionID     string   `json:"action_id"`
+	Type         string   `json:"type,omitempty"`
+	Result       string   `json:"result"`
+	ValueClass   string   `json:"value_class,omitempty"`   // C29-c: from the manifest's p5_actions
+	ParamsSHA256 string   `json:"params_sha256,omitempty"` // C29-b
+	Value        *float64 `json:"value,omitempty"`         // C29-b: the value core read from params
+	Reason       string   `json:"reason,omitempty"`
+	ValidUntil   string   `json:"valid_until,omitempty"`
+}
+
+// Receipt is a signed P5 receipt (heain-core C29-a): a compact JWS (EdDSA,
+// typ heain-receipt, kid <tenant>:<n>) in the form of steward-adapter-sdk,
+// which a system outside the tree checks with the tenant's public keys
+// (GET /t/<tenant>/keys.json on core's public listener).
+type Receipt struct {
+	ActionID     string   `json:"action_id"`
+	Receipt      string   `json:"receipt"`
+	Tenant       string   `json:"tenant"`
+	Kid          string   `json:"kid"`
+	ValidUntil   string   `json:"valid_until"`
+	ValueClass   string   `json:"value_class"`
+	Route        string   `json:"route"` // AUTO | APPROVE | K_OF_N
+	K            int      `json:"k"`
+	ApprovedBy   []string `json:"approved_by,omitempty"`
+	ParamsSHA256 string   `json:"params_sha256"`
+	Uses         int      `json:"uses"`
+	MaxUses      int      `json:"max_uses,omitempty"`
 }
 
 // Waiting reports whether an Approver still has to decide.
@@ -52,12 +83,38 @@ func (r PolicyResult) Allowed() bool {
 // Propose sends p to the P5 gate. It is not retried automatically (each
 // proposal is a new action); thresholds and categories are policy set by
 // admins, never by the app.
+//
+// When the manifest declares p.Type in p5_actions (heain-core C29-c) and
+// p.Category is empty, the declared category is sent.
 func (a *App) Propose(ctx context.Context, p Proposal) (PolicyResult, error) {
+	if p.Category == "" {
+		if d, ok := a.Manifest.P5ActionFor(p.Type); ok {
+			p.Category = d.Category
+		}
+	}
 	if p.Type == "" || p.Category == "" {
 		return PolicyResult{}, fmt.Errorf("heain-sdk: proposal type and category are required")
 	}
 	var r PolicyResult
 	_, err := a.Core.Do(ctx, http.MethodPost, "/v1/app/policy/propose", nil, p, &r)
+	return r, err
+}
+
+// PolicyReceipt asks for a signed receipt for one of this instance's
+// approved proposals (heain-core C29-a, POST /v1/app/policy/{id}/receipt).
+// params must be the parameters the proposal carried (core compares their
+// hash); tenant may be empty when the app is in one tenant of
+// receipts.tenants. Each receipt counts as one use of the approval.
+func (a *App) PolicyReceipt(ctx context.Context, actionID string, params json.RawMessage, tenant string) (Receipt, error) {
+	body := map[string]any{}
+	if len(params) > 0 {
+		body["params"] = params
+	}
+	if tenant != "" {
+		body["tenant"] = tenant
+	}
+	var r Receipt
+	_, err := a.Core.Do(ctx, http.MethodPost, "/v1/app/policy/"+url.PathEscape(actionID)+"/receipt", nil, body, &r)
 	return r, err
 }
 

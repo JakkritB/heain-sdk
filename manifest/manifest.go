@@ -33,7 +33,63 @@ type Manifest struct {
 	Plugins         []map[string]any `json:"plugins,omitempty" yaml:"plugins,omitempty"`
 	Resources       map[string]any   `json:"resources,omitempty" yaml:"resources,omitempty"`
 	AISidecars      []map[string]any `json:"ai_sidecars,omitempty" yaml:"ai_sidecars,omitempty"`
+	// Alerts (heain-core C26): the alert kinds the app may raise through
+	// POST /v1/app/alerts and how severe they may be.
+	Alerts []AlertDecl `json:"alerts,omitempty" yaml:"alerts,omitempty"`
+	// ConfigReads (heain-core C31): the node configuration the app reads
+	// through GET /v1/app/config, each "<key>" or "<key>:<entry prefix>".
+	ConfigReads []string `json:"config_reads,omitempty" yaml:"config_reads,omitempty"`
+	// P5Actions (heain-core C29-c): the P5 action types the app proposes
+	// through POST /v1/app/policy/propose. A proposal's category comes from
+	// here; a type not declared is refused (p5_action_not_declared).
+	P5Actions []P5Action `json:"p5_actions,omitempty" yaml:"p5_actions,omitempty"`
 }
+
+// AlertDecl is an alert kind the app may raise (heain-core C26).
+type AlertDecl struct {
+	Kind        string `json:"kind" yaml:"kind"`
+	MaxSeverity string `json:"max_severity,omitempty" yaml:"max_severity,omitempty"` // info | warning (default) | critical
+	Description string `json:"description,omitempty" yaml:"description,omitempty"`
+}
+
+// P5Action is one declared P5 action type (heain-core C29-c). value_class:
+// A = real money (core never approves it by a rule), B, C; not given = A.
+// A PROTECTIVE action must be class C. amount_param names the parameter of
+// Proposal.Params that carries the amount (heain-core C29-b): core reads the
+// value from there, never from Proposal.Value.
+type P5Action struct {
+	Type        string `json:"type" yaml:"type"`
+	Category    string `json:"category" yaml:"category"`
+	Kind        string `json:"kind" yaml:"kind"`
+	ValueClass  string `json:"value_class,omitempty" yaml:"value_class,omitempty"`
+	Reversible  *bool  `json:"reversible,omitempty" yaml:"reversible,omitempty"`
+	AmountParam string `json:"amount_param,omitempty" yaml:"amount_param,omitempty"`
+}
+
+// Class is the value class, A when not given.
+func (a P5Action) Class() string {
+	if a.ValueClass == "" {
+		return "A"
+	}
+	return a.ValueClass
+}
+
+// P5ActionFor is the declared P5 action of type t.
+func (m Manifest) P5ActionFor(t string) (P5Action, bool) {
+	for _, a := range m.P5Actions {
+		if a.Type == t {
+			return a, true
+		}
+	}
+	return P5Action{}, false
+}
+
+// Limits on the C26/C29/C31 declarations, as in heain-core.
+const (
+	MaxAlertDecls  = 32
+	MaxConfigReads = 32
+	MaxP5Actions   = 64
+)
 
 type AppInfo struct {
 	ID          string  `json:"id" yaml:"id"`
@@ -59,6 +115,9 @@ type Capability struct {
 	Lane         string   `json:"lane,omitempty" yaml:"lane,omitempty"`
 	AI           AIInfo   `json:"ai" yaml:"ai"`
 	DataClasses  []string `json:"data_classes,omitempty" yaml:"data_classes,omitempty"`
+	// Purpose (heain-core, southern border case D16): a tag of the
+	// deployment's purpose catalog.
+	Purpose string `json:"purpose,omitempty" yaml:"purpose,omitempty"`
 }
 
 type AIInfo struct {
@@ -254,6 +313,14 @@ var (
 	appIDRe  = regexp.MustCompile(`^[a-z0-9-]{3,63}$`)
 	semverRe = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
 	capRe    = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*$`)
+	// as heain-core's manifest checks
+	purposeRe    = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
+	alertKindRe  = regexp.MustCompile(`^[a-z][a-z0-9_]{1,47}$`)
+	configReadRe = regexp.MustCompile(`^[a-z0-9_]+(\.[a-z0-9_]+)*(:[a-z0-9][a-z0-9_.-]{0,62})?$`)
+	p5TypeRe     = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$`)
+	p5ParamRe    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+	p5Category   = map[string]bool{"THRESHOLD_BASED": true, "ALLOWLIST_BASED": true, "KNOWLEDGE_UPDATE": true, "RETENTION_OVERRIDE": true}
+	p5Kind       = map[string]bool{"PROTECTIVE": true, "OPERATION": true, "PRICE_CHANGE": true, "POLICY_CHANGE": true}
 )
 
 var sovereignties = map[string]bool{"global": true, "regional": true, "zone-local": true, "node-local": true}
@@ -414,6 +481,76 @@ func Validate(m Manifest) error {
 		}
 		if j := m.Offline.Journal; j != "" && j != "required" && j != "none" {
 			bad("offline.journal must be required or none")
+		}
+	}
+
+	for _, c := range m.Capabilities {
+		if c.Purpose != "" && !purposeRe.MatchString(c.Purpose) {
+			bad("capability %q: purpose %q must be a tag ([a-z][a-z0-9_]{1,63})", c.Name, c.Purpose)
+		}
+	}
+
+	if len(m.Alerts) > MaxAlertDecls {
+		bad("alerts: at most %d kinds", MaxAlertDecls)
+	}
+	alertKinds := map[string]bool{}
+	for i, d := range m.Alerts {
+		if !alertKindRe.MatchString(d.Kind) {
+			bad("alerts[%d].kind %q must match [a-z][a-z0-9_]{1,47}", i, d.Kind)
+		}
+		if alertKinds[d.Kind] {
+			bad("alerts: kind %q declared twice", d.Kind)
+		}
+		alertKinds[d.Kind] = true
+		switch d.MaxSeverity {
+		case "", "info", "warning", "critical":
+		default:
+			bad("alerts[%d].max_severity must be info, warning or critical", i)
+		}
+	}
+
+	if len(m.ConfigReads) > MaxConfigReads {
+		bad("config_reads: at most %d entries", MaxConfigReads)
+	}
+	reads := map[string]bool{}
+	for i, e := range m.ConfigReads {
+		if !configReadRe.MatchString(e) {
+			bad("config_reads[%d] %q must be <key> or <key>:<entry prefix>", i, e)
+		}
+		if reads[e] {
+			bad("config_reads: %q declared twice", e)
+		}
+		reads[e] = true
+	}
+
+	if len(m.P5Actions) > MaxP5Actions {
+		bad("p5_actions: at most %d entries", MaxP5Actions)
+	}
+	p5types := map[string]bool{}
+	for i, a := range m.P5Actions {
+		if len(a.Type) > 64 || !p5TypeRe.MatchString(a.Type) {
+			bad("p5_actions[%d].type %q must be lower-case words joined by dots (at most 64 characters)", i, a.Type)
+		}
+		if p5types[a.Type] {
+			bad("p5_actions: type %q declared twice", a.Type)
+		}
+		p5types[a.Type] = true
+		if !p5Category[a.Category] {
+			bad("p5_actions[%d].category must be THRESHOLD_BASED, ALLOWLIST_BASED, KNOWLEDGE_UPDATE or RETENTION_OVERRIDE", i)
+		}
+		if !p5Kind[a.Kind] {
+			bad("p5_actions[%d].kind must be PROTECTIVE, OPERATION, PRICE_CHANGE or POLICY_CHANGE", i)
+		}
+		switch a.ValueClass {
+		case "", "A", "B", "C":
+		default:
+			bad("p5_actions[%d].value_class must be A, B or C", i)
+		}
+		if a.Kind == "PROTECTIVE" && a.Class() != "C" {
+			bad("p5_actions[%d]: a PROTECTIVE action must be value_class C", i)
+		}
+		if a.AmountParam != "" && !p5ParamRe.MatchString(a.AmountParam) {
+			bad("p5_actions[%d].amount_param %q is not a parameter name", i, a.AmountParam)
 		}
 	}
 
