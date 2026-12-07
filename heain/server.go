@@ -198,7 +198,7 @@ func (s *Server) wrap(ep manifest.Endpoint, c manifest.Capability, h http.Handle
 				writeErr(w, http.StatusForbidden, "identity_mismatch", "an app certificate is required")
 				return
 			}
-			if err := s.app.checkPeer(r.Context(), r.TLS.PeerCertificates[0]); err != nil {
+			if err := s.app.checkPeerStale(r.Context(), r.TLS.PeerCertificates[0], !formal); err != nil {
 				if errors.Is(err, ErrRevoked) {
 					writeErr(w, http.StatusForbidden, "certificate_revoked", "the caller's app certificate is no longer valid")
 				} else {

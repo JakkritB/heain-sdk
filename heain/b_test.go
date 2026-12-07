@@ -29,6 +29,7 @@ type fake2 struct {
 	events  []map[string]any
 	records []map[string]any
 	disco   map[string][]Instance
+	down    bool
 }
 
 func (f *fake2) h(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +52,11 @@ func (f *fake2) h(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"record_id":"` + body["record_id"].(string) + `"}`))
 	case strings.HasPrefix(r.URL.Path, "/v1/app/certs/"):
 		serial := strings.TrimPrefix(r.URL.Path, "/v1/app/certs/")
+		if f.down { // SDK 1.8: core cannot be reached
+			w.WriteHeader(503)
+			_, _ = w.Write([]byte(`{"error":{"code":"unavailable","message":"node down","retryable":true}}`))
+			return
+		}
 		if f.unknown[serial] {
 			_ = json.NewEncoder(w).Encode(map[string]any{"valid": false, "known": false, "reason": "upward_unreachable"})
 			return
@@ -366,5 +372,43 @@ func TestUnverifiablePeers(t *testing.T) {
 	e.f.mu.Unlock()
 	if _, err := e.caller.Call(ctx, spec); err != nil {
 		t.Fatalf("checked again once core can answer (not cached): %v", err)
+	}
+}
+
+// SDK 1.8 (heain-core C38, Steward case T9): while core cannot be reached, a
+// non-formal endpoint may serve a peer core said was valid within
+// RevocationStaleTTL; a formal one never does; a revoked peer never is.
+func TestStalePeerStatus(t *testing.T) {
+	e := startEnv(t)
+	RevocationTTL, RevocationStaleTTL = 0, 200*time.Millisecond
+	defer func() { RevocationTTL, RevocationStaleTTL = 10*time.Second, 5*time.Minute }()
+	c, _ := x509.ParseCertificate(e.caller.pair.Certificate[0])
+	ctx := context.Background()
+	if err := e.svc.checkPeer(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	e.f.mu.Lock()
+	e.f.down = true
+	e.f.mu.Unlock()
+	if err := e.svc.checkPeerStale(ctx, c, true); err != nil {
+		t.Fatalf("non-formal, core down, known valid just now: %v", err)
+	}
+	if err := e.svc.checkPeerStale(ctx, c, false); err == nil {
+		t.Fatal("formal: must fail closed")
+	}
+	time.Sleep(250 * time.Millisecond)
+	if err := e.svc.checkPeerStale(ctx, c, true); err == nil {
+		t.Fatal("past RevocationStaleTTL: must fail closed")
+	}
+	// a peer core said was revoked is never served from the cache
+	e.f.mu.Lock()
+	e.f.down, e.f.revoked = false, map[string]bool{c.SerialNumber.String(): true}
+	e.f.mu.Unlock()
+	_ = e.svc.checkPeer(ctx, c)
+	e.f.mu.Lock()
+	e.f.down = true
+	e.f.mu.Unlock()
+	if err := e.svc.checkPeerStale(ctx, c, true); err == nil {
+		t.Fatal("revoked: never")
 	}
 }

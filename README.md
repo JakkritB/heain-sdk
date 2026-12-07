@@ -327,6 +327,17 @@ A seal policy of heain-core may name custodians: `seal.policies["<app>/<name>"].
 - `custody.Client.TakePart(ctx, grant, approve)` is a holder's part: it reads the holder's shares of the keys the grant covers from the node, decrypts them with the holder's key on its own machine, encrypts them again to that node (the key on the TLS connection) for that grant, sends them, and approves the grant when `approve` is set. A share sent for one grant opens nothing under another.
 - `heain-custodian` (cmd/heain-custodian) does the same from the command line: `heain-custodian -core https://node:8443 -server-name <node> -cert org-a.pem -key org-a.key -ca ca.pem -grant <action id>`.
 
+## heain-sdk 1.8: a non-formal answer while core is unreachable (heain-core C38, 2026-12-07)
+
+- **Why:** in the Steward MD case (T9) the node of a platform was stopped for two minutes. Every endpoint of the app answered `503 revocation_unavailable`, even a page that only reads, because the caller's certificate status could not be checked with core.
+- **Now:** an endpoint that is **not formal** may serve a peer whose certificate core said was valid within `RevocationStaleTTL`, while core cannot be reached.
+  - `RevocationStaleTTL` defaults to 5 minutes; 0 turns this off.
+  - Formal endpoints still fail closed, and their audit needs core anyway.
+  - A peer core said was revoked is never served from the cache.
+  - A peer core said it cannot check (heain-core C13) is not served from the cache either.
+- **SDK version:** `SDKVersion` is now 1.8.0 and `AgentVersion` 1.2.0.
+- **Test:** `TestStalePeerStatus`.
+
 ## heain-sdk 1.7: signed P5 receipts, amounts from params, declared action types (heain-core C29, 2026-12-07)
 
 - **Manifest:** `p5_actions` (C29-c), `alerts` (C26), `config_reads` (C31) and a capability's `purpose`, checked as heain-core checks them. Before 1.7 a manifest with any of them was refused by the SDK as unknown fields.
