@@ -327,6 +327,17 @@ A seal policy of heain-core may name custodians: `seal.policies["<app>/<name>"].
 - `custody.Client.TakePart(ctx, grant, approve)` is a holder's part: it reads the holder's shares of the keys the grant covers from the node, decrypts them with the holder's key on its own machine, encrypts them again to that node (the key on the TLS connection) for that grant, sends them, and approves the grant when `approve` is set. A share sent for one grant opens nothing under another.
 - `heain-custodian` (cmd/heain-custodian) does the same from the command line: `heain-custodian -core https://node:8443 -server-name <node> -cert org-a.pem -key org-a.key -ca ca.pem -grant <action id>`.
 
+## heain-sdk 1.9: where a broadcast came from (heain-core C39, 2026-12-10)
+
+- **Why:** an app that learns from P7 (HEAIN Steward's regional master) must count different owners, not lessons. Before C39 it could not tell which node a lesson came from, and an origin written into the payload could be forged.
+- **Now:** `Broadcast` carries what core sets:
+  - `OriginNodeID`: the node that sent it, for the RAW form only (within the zone)
+  - `OriginZoneID`: its zone
+  - `OriginScope`: that node's `p7.share_scope` when it was sent (`none`, `zone` or `global`)
+  - All three are empty from a core before C39.
+- **SDK version:** `SDKVersion` is now 1.9.0 and `AgentVersion` 1.3.0.
+- **Test:** the broadcasts part of `TestModelAndBroadcasts` checks the three fields.
+
 ## heain-sdk 1.8: a non-formal answer while core is unreachable (heain-core C38, 2026-12-07)
 
 - **Why:** in the Steward MD case (T9) the node of a platform was stopped for two minutes. Every endpoint of the app answered `503 revocation_unavailable`, even a page that only reads, because the caller's certificate status could not be checked with core.

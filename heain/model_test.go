@@ -50,7 +50,7 @@ func TestModelFromTheRegistry(t *testing.T) {
 			mu.Lock()
 			lastBroadcastQuery = r.URL.RawQuery
 			mu.Unlock()
-			_, _ = w.Write([]byte(`{"broadcasts":[{"seq":7,"discovery_id":"demo-app-card","form":"RAW","payload":{"model":"asr"}}],"last_seq":9}`))
+			_, _ = w.Write([]byte(`{"broadcasts":[{"seq":7,"discovery_id":"demo-app-card","form":"RAW","payload":{"model":"asr"},"origin_node_id":"W1","origin_zone_id":"asia","origin_scope":"global"}],"last_seq":9}`))
 		default:
 			_, _ = w.Write([]byte(`{}`))
 		}
@@ -164,5 +164,9 @@ uses:
 	got, last, err := user.Broadcasts(context.Background(), 5, 10)
 	if err != nil || len(got) != 1 || got[0].Seq != 7 || last != 9 || lastBroadcastQuery != "after=5&limit=10" {
 		t.Fatalf("broadcasts: %+v %d %v %q", got, last, err, lastBroadcastQuery)
+	}
+	// heain-core C39: the origin core gives reaches the app (heain-sdk 1.9)
+	if got[0].OriginNodeID != "W1" || got[0].OriginZoneID != "asia" || got[0].OriginScope != "global" {
+		t.Fatalf("origin: %+v", got[0])
 	}
 }

@@ -159,6 +159,13 @@ type Broadcast struct {
 	Form        string         `json:"form"` // RAW | DISTILLED | APPLY_RULE | RECEIVED_UPWARD
 	Payload     map[string]any `json:"payload"`
 	ReceivedAt  string         `json:"received_at"`
+	// Where it came from, set by core (heain-core C39); empty from a core
+	// before C39. OriginNodeID is given for the RAW form only (within the
+	// zone); OriginScope is the origin node's p7.share_scope
+	// (none | zone | global) when it was sent.
+	OriginNodeID string `json:"origin_node_id,omitempty"`
+	OriginZoneID string `json:"origin_zone_id,omitempty"`
+	OriginScope  string `json:"origin_scope,omitempty"`
 }
 
 // Broadcasts reads what this node received of this app's P7 broadcasts,
