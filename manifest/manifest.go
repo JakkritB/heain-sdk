@@ -57,14 +57,27 @@ type AlertDecl struct {
 // A PROTECTIVE action must be class C. amount_param names the parameter of
 // Proposal.Params that carries the amount (heain-core C29-b): core reads the
 // value from there, never from Proposal.Value.
+//
+// heain-core C53 (case I15): count_param names the parameter that says how
+// many items one approval touches (core requires it in every proposal of the
+// type, shows it to the Approver, puts it in the receipt as count and checks
+// p5.bulk against it); allow_empty lists the params paths an irreversible
+// action (reversible: false) may leave empty ("" {} [] null), which core
+// otherwise refuses (params_empty_value).
 type P5Action struct {
-	Type        string `json:"type" yaml:"type"`
-	Category    string `json:"category" yaml:"category"`
-	Kind        string `json:"kind" yaml:"kind"`
-	ValueClass  string `json:"value_class,omitempty" yaml:"value_class,omitempty"`
-	Reversible  *bool  `json:"reversible,omitempty" yaml:"reversible,omitempty"`
-	AmountParam string `json:"amount_param,omitempty" yaml:"amount_param,omitempty"`
+	Type        string   `json:"type" yaml:"type"`
+	Category    string   `json:"category" yaml:"category"`
+	Kind        string   `json:"kind" yaml:"kind"`
+	ValueClass  string   `json:"value_class,omitempty" yaml:"value_class,omitempty"`
+	Reversible  *bool    `json:"reversible,omitempty" yaml:"reversible,omitempty"`
+	AmountParam string   `json:"amount_param,omitempty" yaml:"amount_param,omitempty"`
+	CountParam  string   `json:"count_param,omitempty" yaml:"count_param,omitempty"`
+	AllowEmpty  []string `json:"allow_empty,omitempty" yaml:"allow_empty,omitempty"`
 }
+
+// Irreversible reports whether the action is declared reversible: false
+// (heain-core C53-3: its params may hold no empty value outside allow_empty).
+func (a P5Action) Irreversible() bool { return a.Reversible != nil && !*a.Reversible }
 
 // Class is the value class, A when not given.
 func (a P5Action) Class() string {
@@ -551,6 +564,9 @@ func Validate(m Manifest) error {
 		}
 		if a.AmountParam != "" && !p5ParamRe.MatchString(a.AmountParam) {
 			bad("p5_actions[%d].amount_param %q is not a parameter name", i, a.AmountParam)
+		}
+		if a.CountParam != "" && !p5ParamRe.MatchString(a.CountParam) { // heain-core C53-1
+			bad("p5_actions[%d].count_param %q is not a parameter name", i, a.CountParam)
 		}
 	}
 

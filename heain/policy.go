@@ -49,6 +49,7 @@ type PolicyResult struct {
 	ValueClass   string   `json:"value_class,omitempty"`   // C29-c: from the manifest's p5_actions
 	ParamsSHA256 string   `json:"params_sha256,omitempty"` // C29-b
 	Value        *float64 `json:"value,omitempty"`         // C29-b: the value core read from params
+	Count        *int64   `json:"count,omitempty"`         // C53-1: how many items, read from params[count_param]
 	Reason       string   `json:"reason,omitempty"`
 	ValidUntil   string   `json:"valid_until,omitempty"`
 }
@@ -70,6 +71,54 @@ type Receipt struct {
 	ParamsSHA256 string   `json:"params_sha256"`
 	Uses         int      `json:"uses"`
 	MaxUses      int      `json:"max_uses,omitempty"`
+	// Count (heain-core C53-1): how many items the approval covers, when the
+	// manifest names a count_param. The app that carries out the action must
+	// refuse when the set it would touch is larger (see CheckCount).
+	Count *int64 `json:"count,omitempty"`
+}
+
+// PolicyOutcome is core's answer to a result report (heain-core C53-2).
+type PolicyOutcome struct {
+	ActionID string `json:"action_id"`
+	Affected int64  `json:"affected"`
+	Count    *int64 `json:"count,omitempty"`
+	Result   string `json:"result"` // within | over_scope | no_count
+}
+
+// ErrReceiptCount is returned by CheckCount when the set to act on is larger
+// than the count the receipt was approved for.
+var ErrReceiptCount = fmt.Errorf("receipt_count: the set to act on is larger than the receipt's count")
+
+// CheckCount (heain-core C53-1, case I15 finding F2) compares the number of
+// items an action is about to touch with the count of its receipt: more than
+// was approved is refused (ErrReceiptCount). A receipt without a count passes
+// unless required (the manifest named no count_param, or core is older).
+func CheckCount(r Receipt, matched int64, required bool) error {
+	if r.Count == nil {
+		if required {
+			return fmt.Errorf("receipt_no_count: the receipt carries no count")
+		}
+		return nil
+	}
+	if matched > *r.Count {
+		return fmt.Errorf("%w (%d > %d)", ErrReceiptCount, matched, *r.Count)
+	}
+	return nil
+}
+
+// PolicyResult reports what an approved action did (heain-core C53-2,
+// POST /v1/app/policy/{id}/result, once per action): affected is how many
+// items it touched. Core keeps it in the audit and raises p5_over_scope when
+// it is more than the approved count; a receipt with a count that is used and
+// never reported raises p5_result_missing. Core takes it as the app's word,
+// not as evidence.
+func (a *App) PolicyResult(ctx context.Context, actionID string, affected int64) (PolicyOutcome, error) {
+	if affected < 0 {
+		return PolicyOutcome{}, fmt.Errorf("heain-sdk: affected must be 0 or more")
+	}
+	var r PolicyOutcome
+	_, err := a.Core.Do(ctx, http.MethodPost, "/v1/app/policy/"+url.PathEscape(actionID)+"/result", nil, map[string]any{"affected": affected}, &r)
+	return r, err
 }
 
 // Waiting reports whether an Approver still has to decide.

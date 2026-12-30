@@ -327,6 +327,17 @@ A seal policy of heain-core may name custodians: `seal.policies["<app>/<name>"].
 - `custody.Client.TakePart(ctx, grant, approve)` is a holder's part: it reads the holder's shares of the keys the grant covers from the node, decrypts them with the holder's key on its own machine, encrypts them again to that node (the key on the TLS connection) for that grant, sends them, and approves the grant when `approve` is set. A share sent for one grant opens nothing under another.
 - `heain-custodian` (cmd/heain-custodian) does the same from the command line: `heain-custodian -core https://node:8443 -server-name <node> -cert org-a.pem -key org-a.key -ca ca.pem -grant <action id>`.
 
+## heain-sdk 1.10: how many items one approval touches (heain-core C53, 2026-12-30)
+
+- **Why:** in case I15 (blast radius) heain-agent 0.1.2 refused a manifest that names `count_param` (the manifest type knew no such field), so an app behind the agent could not declare it, core had no count to require, the Approver saw none, `p5.bulk` could not hold a large delete, and the receipt carried no count (findings F1–F3).
+- **Now:**
+  - `manifest.P5Action` has `CountParam` (`count_param`, checked as core checks it) and `AllowEmpty` (`allow_empty`), and `Irreversible()` (declared `reversible: false`).
+  - `PolicyResult.Count` and `Receipt.Count`: the count core read from `params[count_param]`.
+  - `CheckCount(receipt, matched, required)`: the app that carries out the action refuses a set larger than the receipt's count (`ErrReceiptCount`); `required` also refuses a receipt with no count.
+  - `App.PolicyResult(ctx, id, affected)`: `POST /v1/app/policy/{id}/result`, what the action did, once; core raises `p5_over_scope` when it is over the count.
+- **SDK version:** `SDKVersion` is now 1.10.0 and `AgentVersion` 1.4.0.
+- **Test:** `heain/c53_test.go`, `TestC53Declarations` in `manifest/c29_test.go`.
+
 ## heain-sdk 1.9: where a broadcast came from (heain-core C39, 2026-12-10)
 
 - **Why:** an app that learns from P7 (HEAIN Steward's regional master) must count different owners, not lessons. Before C39 it could not tell which node a lesson came from, and an origin written into the payload could be forged.
